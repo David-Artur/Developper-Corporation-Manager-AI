@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run build*)",
+      "Bash(npm run start*)",
+      "Bash(npm run dev*)",
+      "Bash(npm run lint*)",
+      "Bash(npm install*)",
+      "Bash(npx tsc --noEmit*)",
+      "Bash(curl -s*)",
+      "Bash(pkill -f*)",
+      "Bash(ss -tlnp*)",
+      "Bash(pm2*)",
+      "Bash(cat /tmp/*)"
+    ]
+  }
+}
