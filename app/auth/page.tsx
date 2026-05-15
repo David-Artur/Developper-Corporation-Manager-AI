@@ -1,54 +1,57 @@
 'use client'
 
-import { useState, useCallback } from 'react'
+import { useState, useEffect, Suspense } from 'react'
 import { createClient } from '@/lib/supabase'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 
-type Tab = 'owner' | 'employee'
+const inputCls = "w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-600 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition text-sm"
 
-async function routeByRole(supabase: ReturnType<typeof createClient>, userId: string, router: ReturnType<typeof useRouter>) {
-  const { data } = await supabase
-    .from('employees')
-    .select('login, password_owner_managed')
-    .eq('auth_user_id', userId)
-    .maybeSingle()
-
-  if (data?.login) {
-    if (data.password_owner_managed) router.push('/setup')
-    else router.push('/cabinet')
-  } else {
-    router.push('/dashboard')
-  }
+function Logo() {
+  return (
+    <div className="text-center mb-8">
+      <div className="relative inline-flex items-center justify-center mb-5">
+        <div className="absolute w-20 h-20 rounded-full bg-blue-500/20 blur-xl" />
+        <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-violet-600 flex items-center justify-center shadow-lg shadow-blue-500/30">
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+            <path d="M14 3L25 8.5V19.5L14 25L3 19.5V8.5L14 3Z" stroke="white" strokeWidth="1.5" fill="none"/>
+            <circle cx="14" cy="14" r="3" fill="white"/>
+            <line x1="14" y1="3" x2="14" y2="11" stroke="white" strokeWidth="1.2"/>
+            <line x1="14" y1="17" x2="14" y2="25" stroke="white" strokeWidth="1.2"/>
+            <line x1="3" y1="8.5" x2="11" y2="12.5" stroke="white" strokeWidth="1.2"/>
+            <line x1="17" y1="15.5" x2="25" y2="19.5" stroke="white" strokeWidth="1.2"/>
+            <line x1="25" y1="8.5" x2="17" y2="12.5" stroke="white" strokeWidth="1.2"/>
+            <line x1="11" y1="15.5" x2="3" y2="19.5" stroke="white" strokeWidth="1.2"/>
+          </svg>
+        </div>
+      </div>
+      <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-slate-100 to-slate-300 bg-clip-text text-transparent tracking-tight">
+        Corporation Manager
+      </h1>
+      <p className="text-blue-400 text-sm font-semibold tracking-widest uppercase mt-1">AI Platform</p>
+    </div>
+  )
 }
 
-export default function AuthPage() {
-  const [tab, setTab] = useState<Tab>('owner')           // активная кнопка
-  const [displayTab, setDisplayTab] = useState<Tab>('owner') // что рендерится
-  const [fading, setFading] = useState(false)            // идёт fade-out
+function AuthContent() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const supabase = createClient()
 
-  const switchTab = useCallback((newTab: Tab) => {
-    if (newTab === tab) return
-    setTab(newTab)
-    setFading(true)
-    setTimeout(() => {
-      setDisplayTab(newTab)
-      setFading(false)
-    }, 160)
-  }, [tab])
+  const inviteToken = searchParams.get('invite')
+  const emailParam = searchParams.get('email')
+  const refCode = searchParams.get('ref')
 
-  // Owner login
-  const [ownerEmail, setOwnerEmail] = useState('')
-  const [ownerPassword, setOwnerPassword] = useState('')
-  const [ownerLoading, setOwnerLoading] = useState(false)
-  const [ownerError, setOwnerError] = useState('')
+  // Login state
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [loginLoading, setLoginLoading] = useState(false)
+  const [loginError, setLoginError] = useState('')
+  // Unconfirmed email gate
+  const [unconfirmedEmail, setUnconfirmedEmail] = useState('')
+  const [resendLoading, setResendLoading] = useState(false)
+  const [resendDone, setResendDone] = useState(false)
 
-  // Employee login
-  const [empLogin, setEmpLogin] = useState('')
-  const [empPassword, setEmpPassword] = useState('')
-  const [empLoading, setEmpLoading] = useState(false)
-  const [empError, setEmpError] = useState('')
-
-  // Register modal
+  // Register state
   const [showRegister, setShowRegister] = useState(false)
   const [regName, setRegName] = useState('')
   const [regEmail, setRegEmail] = useState('')
@@ -58,57 +61,123 @@ export default function AuthPage() {
   const [regError, setRegError] = useState('')
   const [regDone, setRegDone] = useState(false)
 
-  // Forgot password modal
+  // Invite state
+  const [inviteCompany, setInviteCompany] = useState('')
+  const [inviteEmailLocked, setInviteEmailLocked] = useState('')
+
+  // Forgot password state
   const [showForgot, setShowForgot] = useState(false)
-  const [forgotType, setForgotType] = useState<Tab>('owner')
-  const [forgotInput, setForgotInput] = useState('')
+  const [forgotEmail, setForgotEmail] = useState('')
   const [forgotLoading, setForgotLoading] = useState(false)
   const [forgotDone, setForgotDone] = useState(false)
-  const [forgotMasked, setForgotMasked] = useState('')
   const [forgotError, setForgotError] = useState('')
 
-  const router = useRouter()
-  const supabase = createClient()
+  // If ?email=... param — pre-fill register form (came from invite email)
+  useEffect(() => {
+    if (!emailParam || inviteToken) return
+    setRegEmail(emailParam)
+    setRegName('')
+    setRegPassword('')
+    setRegConfirm('')
+    setRegError('')
+    setRegDone(false)
+    setShowRegister(true)
+  }, [emailParam, inviteToken])
 
-  function openForgot(type: Tab) {
-    setForgotType(type)
-    setForgotInput('')
-    setForgotDone(false)
-    setForgotError('')
-    setShowForgot(true)
+  // If ?ref=... param — open register form (referral link) and save for later
+  useEffect(() => {
+    if (!refCode || inviteToken || emailParam) return
+    try { localStorage.setItem('pending_ref', refCode) } catch {}
+    setShowRegister(true)
+  }, [refCode, inviteToken, emailParam])
+
+  // If invite token in URL — check if already logged in, then either auto-accept or open register form
+  useEffect(() => {
+    if (!inviteToken) return
+
+    async function handleInviteToken() {
+      // Сначала проверяем: может пользователь уже залогинен (Supabase invite link)
+      const { data: { user: currentUser } } = await supabase.auth.getUser()
+      if (currentUser) {
+        // Уже залогинен — автоматически принимаем приглашение и идём на дашборд
+        await fetch('/api/invitation-respond', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: inviteToken, action: 'accept' }),
+        })
+        router.push('/dashboard')
+        return
+      }
+
+      // Не залогинен — загружаем данные приглашения и открываем форму регистрации
+      const r = await fetch(`/api/invite-info?token=${inviteToken}`)
+      if (!r.ok) return
+      const data: { email: string; company_name: string } = await r.json()
+      setInviteCompany(data.company_name)
+      setInviteEmailLocked(data.email)
+      setRegEmail(data.email)
+      setRegName('')
+      setRegPassword('')
+      setRegConfirm('')
+      setRegError('')
+      setRegDone(false)
+      setShowRegister(true)
+    }
+
+    handleInviteToken()
+  }, [inviteToken])
+
+  async function handleLogin(e: React.FormEvent) {
+    e.preventDefault()
+    setLoginLoading(true)
+    setLoginError('')
+    setUnconfirmedEmail('')
+    setResendDone(false)
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password })
+    if (error) {
+      setLoginError('Неверный email или пароль')
+      setLoginLoading(false)
+      return
+    }
+
+    // Email не подтверждён — не пропускаем дальше
+    if (!data.user?.email_confirmed_at) {
+      setUnconfirmedEmail(data.user?.email ?? email)
+      await supabase.auth.signOut()
+      setLoginLoading(false)
+      return
+    }
+
+    // Email подтверждён — связываем приглашения и идём на дашборд
+    try {
+      const r = await fetch('/api/link-invitations', { method: 'POST' })
+      const { linked } = await r.json() as { linked: number }
+      router.push(linked > 0 ? '/dashboard?tab=work' : '/dashboard')
+    } catch {
+      router.push('/dashboard')
+    }
+    setLoginLoading(false)
+  }
+
+  async function handleResendConfirmation() {
+    if (!unconfirmedEmail) return
+    setResendLoading(true)
+    setResendDone(false)
+    try {
+      await supabase.auth.resend({ type: 'signup', email: unconfirmedEmail })
+      setResendDone(true)
+    } catch {
+      // Игнорируем — Supabase лимитирует resend
+      setResendDone(true)
+    }
+    setResendLoading(false)
   }
 
   function openRegister() {
     setRegName(''); setRegEmail(''); setRegPassword(''); setRegConfirm('')
     setRegError(''); setRegDone(false)
+    setInviteEmailLocked('')
     setShowRegister(true)
-  }
-
-  async function handleOwnerLogin(e: React.FormEvent) {
-    e.preventDefault()
-    setOwnerLoading(true); setOwnerError('')
-    const { data, error } = await supabase.auth.signInWithPassword({ email: ownerEmail, password: ownerPassword })
-    if (error) setOwnerError('Неверный email или пароль')
-    else await routeByRole(supabase, data.user.id, router)
-    setOwnerLoading(false)
-  }
-
-  async function handleEmployeeLogin(e: React.FormEvent) {
-    e.preventDefault()
-    setEmpLoading(true); setEmpError('')
-
-    const infoRes = await fetch('/api/employee-login-info', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: empLogin.trim() }),
-    })
-    if (!infoRes.ok) { setEmpError('Неверный логин или пароль'); setEmpLoading(false); return }
-    const { email: authEmail } = await infoRes.json()
-
-    const { data, error } = await supabase.auth.signInWithPassword({ email: authEmail, password: empPassword })
-    if (error) setEmpError('Неверный логин или пароль')
-    else await routeByRole(supabase, data.user.id, router)
-    setEmpLoading(false)
   }
 
   async function handleRegister(e: React.FormEvent) {
@@ -117,164 +186,153 @@ export default function AuthPage() {
     if (regPassword !== regConfirm) { setRegError('Пароли не совпадают'); return }
     if (regPassword.length < 6) { setRegError('Минимум 6 символов'); return }
     setRegLoading(true)
-    const { error } = await supabase.auth.signUp({
-      email: regEmail, password: regPassword,
+
+    const { data: signUpData, error } = await supabase.auth.signUp({
+      email: regEmail,
+      password: regPassword,
       options: { data: { full_name: regName } },
     })
-    if (error) setRegError(error.message)
-    else setRegDone(true)
+
+    if (error) {
+      setRegError(error.message)
+      setRegLoading(false)
+      return
+    }
+
+    // Если email auto-confirmed (Supabase config) — пробуем зайти и связать приглашения
+    if (signUpData.user?.email_confirmed_at) {
+      await supabase.auth.signInWithPassword({ email: regEmail, password: regPassword })
+
+      // Сохраняем реферера, если регистрация по реферальной ссылке
+      if (refCode) {
+        try {
+          await fetch('/api/save-referrer', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ref_code: refCode }),
+          })
+        } catch {
+          // не критично
+        }
+      }
+
+      if (inviteToken) {
+        try {
+          await fetch('/api/invitation-respond', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: inviteToken, action: 'accept' }),
+          })
+        } catch {
+          // Не критично — пользователь увидит приглашение в «Моя работа»
+        }
+      }
+
+      try {
+        const r = await fetch('/api/link-invitations', { method: 'POST' })
+        const { linked } = await r.json() as { linked: number }
+        router.push(linked > 0 || inviteToken ? '/dashboard?tab=work' : '/dashboard')
+      } catch {
+        router.push('/dashboard')
+      }
+      return
+    }
+
+    // Email требует подтверждения — показываем "проверьте почту"
+    setRegDone(true)
     setRegLoading(false)
   }
 
-  async function handleForgotSubmit(e: React.FormEvent) {
+  async function handleForgot(e: React.FormEvent) {
     e.preventDefault()
     setForgotError('')
     setForgotLoading(true)
-
-    if (forgotType === 'owner') {
-      const { error } = await supabase.auth.resetPasswordForEmail(forgotInput.trim(), {
-        redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL}/reset-password`,
-      })
-      if (error) setForgotError(error.message)
-      else { setForgotMasked(forgotInput.trim()); setForgotDone(true) }
-    } else {
-      const res = await fetch('/api/employee-forgot-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ login: forgotInput.trim() }),
-      })
-      const json = await res.json()
-      if (!res.ok) setForgotError(json.error ?? 'Ошибка')
-      else { setForgotMasked(json.maskedEmail); setForgotDone(true) }
-    }
+    const { error } = await supabase.auth.resetPasswordForEmail(forgotEmail.trim(), {
+      redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL}/reset-password`,
+    })
+    if (error) setForgotError(error.message)
+    else setForgotDone(true)
     setForgotLoading(false)
   }
 
-  const inputCls = "w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-600 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition text-sm"
-
   return (
     <div className="min-h-screen flex items-center justify-center px-4 bg-slate-950 relative overflow-hidden">
-      {/* Background glow */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[300px] bg-blue-600/10 blur-[80px] rounded-full pointer-events-none" />
       <div className="absolute bottom-0 left-1/4 w-[400px] h-[200px] bg-violet-600/10 blur-[80px] rounded-full pointer-events-none" />
+
       <div className="w-full max-w-md relative z-10">
+        <Logo />
 
-        {/* Logo */}
-        <div className="text-center mb-8">
-          <div className="relative inline-flex items-center justify-center mb-5">
-            <div className="absolute w-20 h-20 rounded-full bg-blue-500/20 blur-xl" />
-            <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-violet-600 flex items-center justify-center shadow-lg shadow-blue-500/30">
-              <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
-                <path d="M14 3L25 8.5V19.5L14 25L3 19.5V8.5L14 3Z" stroke="white" strokeWidth="1.5" fill="none"/>
-                <circle cx="14" cy="14" r="3" fill="white"/>
-                <line x1="14" y1="3" x2="14" y2="11" stroke="white" strokeWidth="1.2"/>
-                <line x1="14" y1="17" x2="14" y2="25" stroke="white" strokeWidth="1.2"/>
-                <line x1="3" y1="8.5" x2="11" y2="12.5" stroke="white" strokeWidth="1.2"/>
-                <line x1="17" y1="15.5" x2="25" y2="19.5" stroke="white" strokeWidth="1.2"/>
-                <line x1="25" y1="8.5" x2="17" y2="12.5" stroke="white" strokeWidth="1.2"/>
-                <line x1="11" y1="15.5" x2="3" y2="19.5" stroke="white" strokeWidth="1.2"/>
-              </svg>
+        {/* Unconfirmed email gate */}
+        {unconfirmedEmail && (
+          <div className="mb-4 bg-amber-900/40 border border-amber-700 rounded-2xl p-5">
+            <div className="flex items-start gap-3 mb-3">
+              <span className="text-2xl leading-none">✉️</span>
+              <div>
+                <p className="text-amber-200 font-semibold text-sm mb-1">Подтвердите email</p>
+                <p className="text-amber-300/80 text-xs leading-relaxed">
+                  На <span className="text-white font-medium">{unconfirmedEmail}</span> отправлено письмо с подтверждением. Перейдите по ссылке в письме чтобы активировать аккаунт.
+                </p>
+              </div>
             </div>
+            {resendDone ? (
+              <p className="text-emerald-400 text-xs">Письмо отправлено повторно</p>
+            ) : (
+              <button
+                onClick={handleResendConfirmation}
+                disabled={resendLoading}
+                className="w-full py-2 rounded-lg bg-amber-700/40 hover:bg-amber-700/60 border border-amber-600/40 text-amber-200 text-xs font-medium transition disabled:opacity-50"
+              >
+                {resendLoading ? 'Отправка...' : 'Отправить повторно'}
+              </button>
+            )}
           </div>
-          <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-slate-100 to-slate-300 bg-clip-text text-transparent tracking-tight">
-            Corporation Manager
-          </h1>
-          <p className="text-blue-400 text-sm font-semibold tracking-widest uppercase mt-1">AI Platform</p>
+        )}
+
+        {/* Login form */}
+        <div className="bg-slate-800 rounded-2xl p-6 shadow-2xl border border-slate-700">
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="block text-sm text-slate-400 mb-1.5">Email</label>
+              <input
+                type="email" value={email} onChange={e => setEmail(e.target.value)}
+                placeholder="you@example.com" required className={inputCls}
+              />
+            </div>
+            <div>
+              <label className="block text-sm text-slate-400 mb-1.5">Пароль</label>
+              <input
+                type="password" value={password} onChange={e => setPassword(e.target.value)}
+                placeholder="••••••••" required minLength={6} className={inputCls}
+              />
+            </div>
+            {loginError && (
+              <div className="bg-red-900/40 border border-red-700 text-red-300 text-sm px-4 py-3 rounded-xl">{loginError}</div>
+            )}
+            <button
+              type="submit" disabled={loginLoading}
+              className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold transition disabled:opacity-50"
+            >
+              {loginLoading ? 'Загрузка...' : 'Войти'}
+            </button>
+          </form>
+          <button
+            onClick={() => setShowForgot(true)}
+            className="w-full mt-3 text-center text-slate-500 hover:text-slate-300 text-xs transition"
+          >
+            Забыли пароль?
+          </button>
         </div>
 
-        {/* Tabs */}
-        <div className="flex rounded-xl bg-slate-800 border border-slate-700 p-1 mb-4">
-          <button onClick={() => switchTab('owner')}
-            className={`flex-1 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${
-              tab === 'owner' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'
-            }`}>
-            Владелец бизнеса
-          </button>
-          <button onClick={() => switchTab('employee')}
-            className={`flex-1 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${
-              tab === 'employee' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'
-            }`}>
-            Сотрудник
+        <div className="mt-4 text-center">
+          <p className="text-slate-500 text-xs mb-3">Ещё нет аккаунта?</p>
+          <button
+            onClick={openRegister}
+            className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition shadow-lg shadow-emerald-900/40"
+          >
+            Зарегистрироваться
           </button>
         </div>
-
-        {/* Animated form area */}
-        <div className={`transition-all duration-[160ms] ease-in-out ${
-          fading ? 'opacity-0 translate-y-1 blur-[1px]' : 'opacity-100 translate-y-0 blur-0'
-        }`}>
-
-          {/* Owner form */}
-          {displayTab === 'owner' && (
-            <div className="bg-slate-800 rounded-2xl p-6 shadow-2xl border border-slate-700">
-              <form onSubmit={handleOwnerLogin} className="space-y-4">
-                <div>
-                  <label className="block text-sm text-slate-400 mb-1.5">Email</label>
-                  <input type="email" value={ownerEmail} onChange={e => setOwnerEmail(e.target.value)}
-                    placeholder="you@example.com" required className={inputCls} />
-                </div>
-                <div>
-                  <label className="block text-sm text-slate-400 mb-1.5">Пароль</label>
-                  <input type="password" value={ownerPassword} onChange={e => setOwnerPassword(e.target.value)}
-                    placeholder="••••••••" required minLength={6} className={inputCls} />
-                </div>
-                {ownerError && (
-                  <div className="bg-red-900/40 border border-red-700 text-red-300 text-sm px-4 py-3 rounded-xl">{ownerError}</div>
-                )}
-                <button type="submit" disabled={ownerLoading}
-                  className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold transition disabled:opacity-50">
-                  {ownerLoading ? 'Загрузка...' : 'Войти'}
-                </button>
-              </form>
-              <button onClick={() => openForgot('owner')}
-                className="w-full mt-3 text-center text-slate-500 hover:text-slate-300 text-xs transition">
-                Забыли пароль?
-              </button>
-            </div>
-          )}
-
-          {/* Employee form */}
-          {displayTab === 'employee' && (
-            <div className="bg-slate-800 rounded-2xl p-6 shadow-2xl border border-slate-700">
-              <form onSubmit={handleEmployeeLogin} className="space-y-4">
-                <div>
-                  <label className="block text-sm text-slate-400 mb-1.5">Логин</label>
-                  <input type="text" value={empLogin} onChange={e => setEmpLogin(e.target.value)}
-                    placeholder="a348291" required className={inputCls} />
-                </div>
-                <div>
-                  <label className="block text-sm text-slate-400 mb-1.5">Пароль</label>
-                  <input type="password" value={empPassword} onChange={e => setEmpPassword(e.target.value)}
-                    placeholder="••••••••" required className={inputCls} />
-                </div>
-                {empError && (
-                  <div className="bg-red-900/40 border border-red-700 text-red-300 text-sm px-4 py-3 rounded-xl">{empError}</div>
-                )}
-                <button type="submit" disabled={empLoading}
-                  className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold transition disabled:opacity-50">
-                  {empLoading ? 'Загрузка...' : 'Войти как сотрудник'}
-                </button>
-              </form>
-              <button onClick={() => openForgot('employee')}
-                className="w-full mt-3 text-center text-slate-500 hover:text-slate-300 text-xs transition">
-                Забыли пароль?
-              </button>
-            </div>
-          )}
-
-          {/* Register button — плавно появляется/исчезает */}
-          <div className={`transition-all duration-200 ease-in-out overflow-hidden ${
-            displayTab === 'owner' ? 'max-h-28 opacity-100 mt-4' : 'max-h-0 opacity-0 mt-0'
-          }`}>
-            <div className="text-center">
-              <p className="text-slate-500 text-xs mb-3">Ещё нет аккаунта владельца?</p>
-              <button onClick={openRegister}
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition shadow-lg shadow-emerald-900/40">
-                Зарегистрироваться
-              </button>
-            </div>
-          </div>
-
-        </div>{/* end animated area */}
 
         <p className="text-center text-slate-600 text-xs mt-6">Corporation Manager AI © 2026</p>
       </div>
@@ -284,12 +342,40 @@ export default function AuthPage() {
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
           <div className="bg-slate-800 rounded-2xl border border-slate-700 w-full max-w-md p-6 shadow-2xl">
             <div className="flex items-center justify-between mb-5">
-              <h2 className="text-white font-bold text-lg">Регистрация владельца</h2>
-              <button onClick={() => setShowRegister(false)}
-                className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-white hover:bg-slate-700 transition text-lg">
+              <h2 className="text-white font-bold text-lg">
+                {inviteToken ? 'Регистрация' : 'Регистрация'}
+              </h2>
+              <button
+                onClick={() => setShowRegister(false)}
+                className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-white hover:bg-slate-700 transition text-lg"
+              >
                 ×
               </button>
             </div>
+
+            {/* Invite banner */}
+            {inviteToken && inviteCompany && !regDone && (
+              <div className="mb-5 bg-blue-950/60 border border-blue-700/50 rounded-xl px-4 py-3">
+                <p className="text-blue-300 text-sm font-semibold mb-0.5">
+                  Вас приглашают в компанию «{inviteCompany}»
+                </p>
+                <p className="text-blue-400/70 text-xs">
+                  Зарегистрируйтесь чтобы принять приглашение
+                </p>
+              </div>
+            )}
+
+            {/* Email-from-invite banner */}
+            {emailParam && !inviteToken && !regDone && (
+              <div className="mb-5 bg-blue-950/60 border border-blue-700/50 rounded-xl px-4 py-3">
+                <p className="text-blue-300 text-sm font-semibold mb-0.5">
+                  У вас есть приглашение на работу
+                </p>
+                <p className="text-blue-400/70 text-xs">
+                  Зарегистрируйтесь чтобы увидеть его в личном кабинете
+                </p>
+              </div>
+            )}
 
             {regDone ? (
               <div className="text-center py-4">
@@ -310,8 +396,15 @@ export default function AuthPage() {
                 </div>
                 <div>
                   <label className="block text-sm text-slate-400 mb-1.5">Email</label>
-                  <input type="email" value={regEmail} onChange={e => setRegEmail(e.target.value)}
-                    placeholder="you@example.com" required className={inputCls} />
+                  <input
+                    type="email"
+                    value={regEmail}
+                    onChange={e => { if (!inviteEmailLocked && !emailParam) setRegEmail(e.target.value) }}
+                    readOnly={!!inviteEmailLocked || !!emailParam}
+                    placeholder="you@example.com"
+                    required
+                    className={`${inputCls} ${(inviteEmailLocked || emailParam) ? 'opacity-60 cursor-not-allowed' : ''}`}
+                  />
                 </div>
                 <div>
                   <label className="block text-sm text-slate-400 mb-1.5">Пароль</label>
@@ -328,7 +421,11 @@ export default function AuthPage() {
                 )}
                 <button type="submit" disabled={regLoading}
                   className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition disabled:opacity-50">
-                  {regLoading ? 'Создание аккаунта...' : 'Создать аккаунт'}
+                  {regLoading
+                    ? 'Создание аккаунта...'
+                    : inviteToken
+                      ? 'Зарегистрироваться и принять приглашение'
+                      : 'Создать аккаунт'}
                 </button>
               </form>
             )}
@@ -347,38 +444,24 @@ export default function AuthPage() {
                 ×
               </button>
             </div>
-
             {forgotDone ? (
               <div className="text-center py-2">
                 <div className="text-3xl mb-3">✉️</div>
                 <p className="text-white font-medium mb-2">Письмо отправлено</p>
-                <p className="text-slate-400 text-sm">
-                  Инструкции по сбросу пароля отправлены на{' '}
-                  <span className="text-white font-mono">{forgotMasked}</span>
-                </p>
+                <p className="text-slate-400 text-sm">Инструкции отправлены на <span className="text-white font-mono">{forgotEmail}</span></p>
                 <button onClick={() => setShowForgot(false)}
                   className="mt-5 w-full py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-sm transition">
                   Закрыть
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleForgotSubmit} className="space-y-4">
-                <p className="text-slate-400 text-sm">
-                  {forgotType === 'owner'
-                    ? 'Введите email вашего аккаунта — мы отправим ссылку для сброса пароля.'
-                    : 'Введите ваш логин сотрудника — инструкции будут отправлены на привязанный email.'}
-                </p>
+              <form onSubmit={handleForgot} className="space-y-4">
+                <p className="text-slate-400 text-sm">Введите email — мы отправим ссылку для сброса пароля.</p>
                 <div>
-                  <label className="block text-sm text-slate-400 mb-1.5">
-                    {forgotType === 'owner' ? 'Email' : 'Логин сотрудника'}
-                  </label>
+                  <label className="block text-sm text-slate-400 mb-1.5">Email</label>
                   <input
-                    type={forgotType === 'owner' ? 'email' : 'text'}
-                    value={forgotInput}
-                    onChange={e => setForgotInput(e.target.value)}
-                    placeholder={forgotType === 'owner' ? 'you@example.com' : 'a348291'}
-                    required
-                    className={inputCls}
+                    type="email" value={forgotEmail} onChange={e => setForgotEmail(e.target.value)}
+                    placeholder="you@example.com" required className={inputCls}
                   />
                 </div>
                 {forgotError && <p className="text-red-400 text-xs">{forgotError}</p>}
@@ -392,5 +475,17 @@ export default function AuthPage() {
         </div>
       )}
     </div>
+  )
+}
+
+export default function AuthPage() {
+  return (
+    <Suspense fallback={
+      <div className="min-h-screen flex items-center justify-center bg-slate-950">
+        <div className="text-slate-500 text-sm">Загрузка...</div>
+      </div>
+    }>
+      <AuthContent />
+    </Suspense>
   )
 }
